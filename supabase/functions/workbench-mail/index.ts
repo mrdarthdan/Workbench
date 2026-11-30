@@ -281,10 +281,18 @@ async function syncGmail() {
   let seen = 0, saved = 0, ignored = 0, unreadable = 0;
   try {
     const q = (settings.gmail_query || "label:Benchwright").trim();
-    const list = await gget(`/messages?` + new URLSearchParams({ q, maxResults: "50", includeSpamTrash: "false" }));
-    const ids = (list.messages || []).map((m: any) => "gmail:" + m.id);
-    const { data: done } = ids.length ? await db.from("wb_mail").select("provider_msg_id").in("provider_msg_id", ids) : { data: [] };
-    const doneSet = new Set((done || []).map((d: any) => d.provider_msg_id));
+    // Up to 300 matches, newest first; already-read ones are skipped below.
+    const ids: string[] = []; let page = "";
+    do {
+      const list = await gget(`/messages?` + new URLSearchParams({ q, maxResults: "100", includeSpamTrash: "false", ...(page ? { pageToken: page } : {}) }));
+      for (const m of list.messages || []) ids.push("gmail:" + m.id);
+      page = list.nextPageToken || "";
+    } while (page && ids.length < 300);
+    const doneSet = new Set<string>();
+    for (let k = 0; k < ids.length; k += 100) {
+      const { data: done } = await db.from("wb_mail").select("provider_msg_id").in("provider_msg_id", ids.slice(k, k + 100));
+      for (const d of done || []) doneSet.add(d.provider_msg_id);
+    }
     const fresh = ids.filter((id: string) => !doneSet.has(id)).reverse(); // Gmail lists newest first; read oldest first
     for (const pid of fresh.slice(0, 40)) {
       if (Date.now() - started > 60000) break;

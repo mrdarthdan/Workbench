@@ -55,5 +55,5 @@ Gmail is read with the Gmail API (read-only scope), through the same edge functi
 2. Google Auth Platform: app name Benchwright, audience External, add your Gmail as a test user, then **Publish app** (In production). In Testing mode Google ends the sign-in every 7 days. The app stays unverified, which is fine for a household; Google shows a warning screen when you connect.
 3. Create an OAuth client (Web application) with the redirect URI `https://htkbjbfjipbrzidnafrs.supabase.co/functions/v1/workbench-mail/gmail/callback`.
 4. Add `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` to the function's secrets in Supabase.
-5. In Gmail, make a filter that adds the label **Benchwright** to store emails. Benchwright reads only mail matching the search on the Sources page (default `label:Benchwright`).
+5. In Gmail, make a filter that adds the label **Benchwright** to store emails. Benchwright reads only mail matching the search on the Sources page (currently `label:Benchwright newer_than:90d`, so old receipts aren't pulled in).
 6. Press **Connect Gmail** on the Sources page.

@@ -3,7 +3,7 @@
 // kind: ordered | shipped | out_for_delivery | delivered | return_started | refund | cancelled | update
 // Returns { ignore: true } for store mail that isn't about an order (ads), or { error } when it can't read it.
 
-export const TEMPLATE_VERSION = "2026-11-30.1";
+export const TEMPLATE_VERSION = "2026-11-30.4";
 
 const ENT = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " ", rsquo: "’", lsquo: "‘", ldquo: "“", rdquo: "”", mdash: "—", ndash: "–", hellip: "…", reg: "®", trade: "™", copy: "©", zwnj: " ", zwj: " ", shy: "", lrm: " ", rlm: " ", ensp: " ", emsp: " ", thinsp: " ", times: "×", bull: "•", middot: "·" };
 
@@ -271,6 +271,10 @@ const domainOf = from => ((/@([a-z0-9.-]+)/i.exec(String(from || "")) || [])[1] 
 const cap = s => s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
 
 function storeName(from, subject) {
+  const n = storeName0(from, subject);
+  return n === n.toUpperCase() && /[A-Z]{5,}/.test(n) ? n.toLowerCase().replace(/\b\w/g, c => c.toUpperCase()) : n;
+}
+function storeName0(from, subject) {
   const sub = String(subject || "");
   const DATE = /^(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+\d|^\d/i;
   let m = /\breceipt from (.+?)(?:\s+#|\s+for your|\s*\[|$)/i.exec(sub);
@@ -348,6 +352,7 @@ function tableItems(lines) {
     if (STOP.test(l)) break;
     if (INT_LINE.test(l)) { nums.push(l); continue; }
     if (MONEY_LINE.test(l)) { moneys.push(money(l)); continue; }
+    if (/^\d+\s+(?:years?|months?|days?|yr|mo)$/i.test(l)) continue;
     if (nums.length || moneys.length) flush();
     names.push(l);
     if (names.length > 6) names.shift();
@@ -388,7 +393,7 @@ function totalOf(lines) {
 // Web shops (Shopify, Magento, WooCommerce...): any sender, when the subject reads like an order email.
 export function parseWebShop({ from, subject, text }) {
   const kind = genericKind(subject);
-  if (!kind || !/order|shipment|shipped|deliver|pick ?up/i.test(subject || "")) return { error: "No template for this sender" };
+  if (!kind || !/order|shipment|shipped|deliver|pick ?up/i.test(subject || "")) return { ignore: true };
   const num = orderNumber(subject, text);
   if (!num) return { error: "No order number found" };
   const lines = text.split("\n");
@@ -400,10 +405,11 @@ export function parseWebShop({ from, subject, text }) {
   return { store: storeName(from, subject), kind, order_number: num, items, total, refund: kind === "refund" ? findTotal(lines) : null, eta_text: kind === "delivered" ? null : findEta(text), tracking };
 }
 
-const DIGITAL = /subscription|membership|monthly|annual|yearly|renew|premium|\bplan\b|domain|hosting|ssl|license|e-?book|digital|download|funds added|gift card|credit|app store|google play|in-app/i;
+const DIGITAL = /subscription|membership|monthly|annual|yearly|renew|premium|\bplan\b|domain|hosting|ssl|license|e-?book|digital|download|funds added|gift card|credit|app store|google play|in-app|steam|valve|games?\b|patreon|plex|dynalist|kiswe|stream|software|godaddy|paramount|espn|hulu|disney|netflix|apple services|\bgoogle\b|nintendo|eshop|playstation|xbox/i;
 
 // Receipts for services and subscriptions: saved as already received ("receipt").
 export function parseReceipt({ from, subject, text }) {
+  if (!/receipt|order|invoice|payment|purchase|charged|billing|updated your subscription|funds added/i.test(subject || "") || /renews soon|will renew|reset|confirm your|verification|code\b|action required|payouts?\b/i.test(subject || "")) return { ignore: true };
   const lines = text.split("\n");
   const num = orderNumber(subject, text);
   if (!num) return { error: "No receipt or order number found" };
@@ -460,19 +466,22 @@ export function parseBarnesNoble({ subject, text }) {
 // PayPal receipts. If the store's own email for the same purchase also arrives, the two are merged.
 export function parsePayPal({ subject, text }) {
   const s = String(subject || "");
-  if (!/receipt|you sent|payment to|your payment|purchase/i.test(s) || /you received|money received|request/i.test(s)) return { ignore: true };
+  const short = /^(.{2,60}?):\s*\$\s?[\d,]+\.\d{2}\s*[A-Z]{3}$/.exec(s); // newer layout: "Valve Corp.: $14.28 USD"
+  if (!short && (!/receipt|you sent|payment to|your payment|purchase/i.test(s) || /you received|money received|request/i.test(s))) return { ignore: true };
   const lines = text.split("\n");
   const flat = text.replace(/\s*\n\s*/g, " ");
-  let merchant = (/payment to\s+(.+?)(?:\s+[\w.+-]+@[\w.-]+|\s+note to|\s+transaction id|$)/i.exec(flat) || /receipt from\s+(.+?)\s+(?:#\S+\s+)?for your/i.exec(s) || [])[1];
+  let merchant = (short || /payment to\s+(.{2,60})$/i.exec(s) || /\bmerchant\s*\n\s*([^\n]{2,60})/i.exec(text) || /payment to\s+(.+?)(?:\s+[\w.+-]+@[\w.-]+|\s+note to|\s+transaction id|$)/i.exec(flat) || /receipt from\s+(.+?)\s+(?:#\S+\s+)?for your/i.exec(s) || [])[1];
+  if (merchant && /(\.\.\.|…)$/.test(merchant)) merchant = (/\bmerchant\s*\n\s*([^\n]{2,60})/i.exec(text) || [])[1] || merchant.replace(/(\.\.\.|…)$/, ""); // subject cut it short
   if (!merchant) return { error: "Couldn't find who this PayPal payment went to" };
-  merchant = merchant.replace(/^[A-Z0-9]{2,6}\s*\*\s*/, "").replace(/\s+#\d+$/, "").trim();
+  merchant = merchant.replace(/^[A-Z0-9]{2,6}\s*\*\s*/, "").replace(/\s+#\d+$/, "").replace(/^ebay commerce inc\.?$/i, "eBay").trim();
   if (FOOD.test(merchant) || MEDICAL.test(merchant)) return { ignore: true };
   const num = (/transaction id\s*:?\s*([A-Z0-9]{10,20})\b/i.exec(flat) || [])[1];
   if (!num) return { error: "No PayPal transaction ID found" };
   const total = totalOf(lines) ?? money((/\$\s?[\d,]+\.\d{2}/.exec(s) || [""])[0]);
+  const statement = (/appear on your (?:credit card |bank )?statement as\s*"?([^"\n]+)/i.exec(text) || [])[1] || "";
   let items = tableItems(lines);
   if (!items.length) items = [{ name: clip(merchant + " purchase"), qty: 1, price: total }];
-  const digital = DIGITAL.test(items.map(i => i.name).join(" ") + " " + merchant);
+  const digital = DIGITAL.test(items.map(i => i.name).join(" ") + " " + merchant + " " + statement);
   for (const it of items) { const w = it.name.split(" "), h = w.length / 2; if (w.length % 2 === 0 && w.slice(0, h).join(" ") === w.slice(h).join(" ")) it.name = w.slice(0, h).join(" "); }
   if (merchant === merchant.toUpperCase() && /[A-Z]{5,}/.test(merchant)) merchant = merchant.toLowerCase().replace(/\b\w/g, c => c.toUpperCase());
   return { store: merchant, kind: digital ? "receipt" : "ordered", order_number: num, items, total, payment_only: true, eta_text: null, tracking: null };
