@@ -3,7 +3,7 @@
 Projects, programs, procurement and inventory for the person doing the work. Built by someone who has spent a decade in technical and supply chain roles: the planning tools (boards, critical path, Gantt) sit next to the parts, the orders and the stock that the plans depend on.
 
 - **Programs and projects:** spaces hold programs, and programs hold projects. Each project opens as a Board, Critical path, Gantt or Checklist, with modules turned on as needed (budget, hours, parts, releases, risks…). A program shows every project on one combined board, with a cross-project priority list.
-- **Procurement:** orders come in automatically from store emails in a Zoho folder (no AI involved), with status from ordered to checked in, return windows, and keyword rules that suggest the project.
+- **Procurement:** orders come in automatically from store emails in a Zoho folder and a Gmail search (no AI involved), with status from ordered to checked in, return windows, and keyword rules that suggest the project. Templates cover Amazon, Home Depot, Shopify-style web shops, Apple, Barnes & Noble, PayPal receipts (merged with the store's own email), and service/subscription receipts (Stripe, Namecheap, WordPress.com, Google Play…), which are saved as already received. Restaurant and medical receipts are skipped.
 - **Inventory:** supplies (counted, with units of measure and package sizes) and property (one record each, with serial, model, photos and location). Scan in, out, count and move from the phone; print QR labels on a JADENS thermal printer.
 
 Data lives in Supabase, behind row-level security. Only invited household members can sign in: an owner adds their email in Settings, then they create an account with it.
@@ -16,7 +16,7 @@ Data lives in Supabase, behind row-level security. Only invited household member
 | `native/` | iPhone-only extras: the share sheet for labels, safe-area spacing, and account-email links that point at the website. |
 | `scripts/build-www.mjs` | Builds `www/` for the phone from `web/` + `native/`: bundles supabase-js, adds the Capacitor plugin scripts, and swaps in the iPhone versions of a few lines. `web/` itself never changes. |
 | `assets/` | App icon (1024×1024) and launch screens. |
-| `supabase/functions/workbench-mail/` | The edge function that pulls order emails from Zoho and parses them. |
+| `supabase/functions/workbench-mail/` | The edge function that pulls order emails from Zoho and Gmail and parses them. |
 | `.github/workflows/ios-appstore.yml` | Builds, signs and uploads the iPhone app to TestFlight. |
 
 ## iPhone app (TestFlight)
@@ -46,3 +46,14 @@ Later, the plan is to mirror Plico: an open source, self-hostable version for ot
 ## Names behind the scenes
 
 Benchwright was called Workbench while it was first built. A few internal names keep the old one, because changing them would break something that works: the database tables (`wb_…`), the edge function (`workbench-mail`, which Zoho's sign-in redirect points at), the browser storage key that keeps you signed in (`workbench-auth`), and the "Workbench" mail folder and filter in Zoho.
+
+## Gmail
+
+Gmail is read with the Gmail API (read-only scope), through the same edge function. One-time setup, also listed on the Sources page:
+
+1. In Google Cloud, make a project and turn on the Gmail API.
+2. Google Auth Platform: app name Benchwright, audience External, add your Gmail as a test user, then **Publish app** (In production). In Testing mode Google ends the sign-in every 7 days. The app stays unverified, which is fine for a household; Google shows a warning screen when you connect.
+3. Create an OAuth client (Web application) with the redirect URI `https://htkbjbfjipbrzidnafrs.supabase.co/functions/v1/workbench-mail/gmail/callback`.
+4. Add `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` to the function's secrets in Supabase.
+5. In Gmail, make a filter that adds the label **Benchwright** to store emails. Benchwright reads only mail matching the search on the Sources page (default `label:Benchwright`).
+6. Press **Connect Gmail** on the Sources page.

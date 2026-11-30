@@ -1,5 +1,6 @@
-// Workbench mail job: reads the "Workbench" folder in Zoho Mail (read-only), runs the store
-// templates, and saves orders. No AI. Runs every 15 minutes from pg_cron, or on "Sync now".
+// Benchwright mail job: reads the "Workbench" folder in Zoho Mail and a saved search in Gmail
+// (both read-only), runs the store templates, and saves orders. No AI.
+// Runs every 15 minutes from pg_cron, or on "Sync now".
 import { createClient } from "npm:@supabase/supabase-js@2";
 import { parseEmail, matchRule, TEMPLATES, TEMPLATE_VERSION } from "./parsers.js";
 
@@ -7,7 +8,11 @@ const SB_URL = Deno.env.get("SUPABASE_URL")!;
 const SB_SERVICE = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 const ZOHO_ID = Deno.env.get("ZOHO_CLIENT_ID") || "";
 const ZOHO_SECRET = Deno.env.get("ZOHO_CLIENT_SECRET") || "";
-const APP_URL = "https://darthdan.vpages.site/workbench/";
+const GOOGLE_ID = Deno.env.get("GOOGLE_CLIENT_ID") || "";
+const GOOGLE_SECRET = Deno.env.get("GOOGLE_CLIENT_SECRET") || "";
+const APP_URL = "https://darthdan.vpages.site/benchwright/";
+const G_REDIRECT = `${SB_URL}/functions/v1/workbench-mail/gmail/callback`;
+const G_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 const REDIRECT = `${SB_URL}/functions/v1/workbench-mail/oauth/callback`;
 const SCOPES = "ZohoMail.messages.READ,ZohoMail.folders.READ,ZohoMail.accounts.READ";
 const MAIL_HOSTS: Record<string, string> = { us: "https://mail.zoho.com", eu: "https://mail.zoho.eu", in: "https://mail.zoho.in", au: "https://mail.zoho.com.au", jp: "https://mail.zoho.jp", ca: "https://mail.zohocloud.ca" };
@@ -69,9 +74,59 @@ async function zohoAccountAndFolder(folderName: string) {
   return { acct, fid };
 }
 
+// ---------- Gmail ----------
+async function gmailToken() {
+  const cached = await getPriv("gmail_access");
+  if (cached) { const c = JSON.parse(cached); if (c.exp > Date.now() + 60000) return c.token; }
+  const refresh = await getPriv("gmail_refresh");
+  if (!refresh) throw new Error("Gmail isn't connected yet. Press Connect Gmail on the Sources page.");
+  const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ client_id: GOOGLE_ID, client_secret: GOOGLE_SECRET, refresh_token: refresh, grant_type: "refresh_token" }) });
+  const j = await r.json();
+  if (!j.access_token) {
+    const why = j.error === "invalid_grant" ? "Google ended the sign-in (in Testing mode Google does this every 7 days; set the app to In production). Press Reconnect Gmail." : `Gmail sign-in failed (${j.error || r.status}). Press Reconnect Gmail.`;
+    throw new Error(why);
+  }
+  await setPriv("gmail_access", JSON.stringify({ token: j.access_token, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 }));
+  return j.access_token;
+}
+
+async function gget(path: string) {
+  const t = await gmailToken();
+  const r = await fetch("https://gmail.googleapis.com/gmail/v1/users/me" + path, { headers: { Authorization: `Bearer ${t}`, Accept: "application/json" } });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(`Gmail ${path.split("?")[0].replace(/\/messages\/[^/]+/, "/messages/…")} → ${j?.error?.message || r.status}`);
+  return j;
+}
+
+function b64url(data: string) {
+  const bin = atob(String(data || "").replace(/-/g, "+").replace(/_/g, "/"));
+  const bytes = Uint8Array.from(bin, c => c.charCodeAt(0));
+  return new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+}
+
+// Walks the MIME tree for the first text/html and text/plain parts (fetching large ones separately).
+async function gmailBodies(id: string, payload: any) {
+  const out: { html: string; text: string } = { html: "", text: "" };
+  const walk = async (p: any) => {
+    if (!p) return;
+    const type = String(p.mimeType || "").toLowerCase();
+    if ((type === "text/html" && !out.html) || (type === "text/plain" && !out.text)) {
+      if (String(p.headers?.find((h: any) => /^content-disposition$/i.test(h.name))?.value || "").startsWith("attachment")) return;
+      let data = p.body?.data;
+      if (!data && p.body?.attachmentId) data = (await gget(`/messages/${id}/attachments/${p.body.attachmentId}`)).data;
+      if (data) out[type === "text/html" ? "html" : "text"] = b64url(data);
+    }
+    for (const c of p.parts || []) await walk(c);
+  };
+  await walk(payload);
+  return out;
+}
+const header = (payload: any, name: string) => String((payload?.headers || []).find((h: any) => h.name.toLowerCase() === name)?.value || "");
+
 // ---------- saving orders ----------
 const RANK: Record<string, number> = { ordered: 1, shipped: 2, out_for_delivery: 3, delivered: 4, checked_in: 5 };
-const KIND_STATUS: Record<string, string> = { ordered: "ordered", shipped: "shipped", out_for_delivery: "out_for_delivery", delivered: "delivered", return_started: "return_started", cancelled: "cancelled" };
+const KIND_STATUS: Record<string, string> = { receipt: "checked_in", ordered: "ordered", shipped: "shipped", out_for_delivery: "out_for_delivery", delivered: "delivered", return_started: "return_started", cancelled: "cancelled" };
 
 function whoFor(people: any[], addrs: string[], fallback?: string) {
   for (const p of people || []) for (const e of p.emails || []) if (addrs.includes(String(e).toLowerCase())) return p.name;
@@ -86,13 +141,36 @@ function fixEta(eta: string | null, at: string) {
   return eta.replace(/\btoday\b/i, az(d)).replace(/\btomorrow\b/i, az(t));
 }
 
+// A PayPal receipt and the store's own email for one purchase: same total within 5 days.
+async function samePurchase(total: number | null, at: string, viaPayment: boolean) {
+  if (total == null) return null;
+  const lo = new Date(new Date(at).getTime() - 5 * 86400000).toISOString(), hi = new Date(new Date(at).getTime() + 5 * 86400000).toISOString();
+  const { data } = await db.from("wb_orders").select("*").eq("total", total).eq("via_payment", viaPayment).gte("ordered_at", lo).lte("ordered_at", hi).limit(1);
+  return data?.[0] || null;
+}
+
 async function saveOrder(p: any, who: string | null, at: string, settings: any, rules: any[]) {
   p = { ...p, eta_text: fixEta(p.eta_text, at) };
   const { data: existing } = await db.from("wb_orders").select("*").eq("store", p.store).eq("order_number", p.order_number).maybeSingle();
   let order = existing;
+  if (!order && p.payment_only) {
+    // The store already told us about this purchase: note the payment on it instead of adding a second order.
+    const twin = await samePurchase(p.total, at, false);
+    if (twin) { await db.from("wb_order_events").insert({ order_id: twin.id, kind: "update", at, detail: `Paid with PayPal (${p.order_number})` }); return twin; }
+  }
+  if (!order && !p.payment_only && p.kind !== "refund") {
+    // A PayPal receipt came first: take that order over with the store's own number and details.
+    const twin = await samePurchase(p.total, at, true);
+    if (twin && !(await db.from("wb_orders").select("id").eq("store", p.store).eq("order_number", p.order_number).maybeSingle()).data) {
+      const { data } = await db.from("wb_orders").update({ store: p.store, order_number: p.order_number, via_payment: false, notes: [twin.notes, `PayPal ${twin.order_number}`].filter(Boolean).join(" · ") }).eq("id", twin.id).select().single();
+      if (data) { order = data; await db.from("wb_order_items").delete().eq("order_id", order.id).is("project_id", null); }
+    }
+  }
   const next = KIND_STATUS[p.kind];
   if (!order) {
-    const ins: any = { store: p.store, order_number: p.order_number, ordered_by: who, status: next || "ordered", eta_text: p.eta_text, total: p.total, tracking: p.tracking, ordered_at: p.kind === "ordered" ? at : null };
+    const ins: any = { store: p.store, order_number: p.order_number, ordered_by: who, status: next || "ordered", eta_text: p.eta_text, total: p.total, tracking: p.tracking, ordered_at: ["ordered", "receipt"].includes(p.kind) ? at : null, via_payment: !!p.payment_only };
+    // Services and subscriptions: nothing to ship, so it's already received.
+    if (p.kind === "receipt") { ins.status = "checked_in"; ins.delivered_at = at; ins.eta_text = null; }
     if (p.kind === "delivered") { ins.delivered_at = at; ins.return_by = addDays(at, settings.return_days || 30); }
     // First email we ever see is a refund: the order was already returned or never arrived.
     if (p.kind === "refund") { ins.refund_total = p.refund ?? null; if (p.refund_for_items) ins.status = "returned"; ins.eta_text = null; }
@@ -165,6 +243,7 @@ async function sync() {
   const { data: settings } = await db.from("wb_settings").select("*").eq("id", 1).single();
   const { data: rules } = await db.from("wb_rules").select("*");
   const started = Date.now();
+  if (!(await getPriv("zoho_refresh"))) return { ok: true, skipped: "Zoho not connected" };
   let seen = 0, saved = 0, ignored = 0, unreadable = 0;
   try {
     const { acct, fid } = await zohoAccountAndFolder(settings.zoho_folder || "Workbench");
@@ -175,7 +254,7 @@ async function sync() {
     const doneSet = new Set((done || []).map((d: any) => d.provider_msg_id));
     const fresh = msgs.filter((x: any) => !doneSet.has(String(x.messageId))).sort((a: any, b: any) => Number(a.receivedTime) - Number(b.receivedTime));
     for (const x of fresh.slice(0, 40)) {
-      if (Date.now() - started > 100000) break;
+      if (Date.now() - started > 60000) break;
       seen++;
       const content = await zget(`/api/accounts/${acct}/folders/${fid}/messages/${x.messageId}/content`);
       const html = content?.content || "";
@@ -191,6 +270,40 @@ async function sync() {
   } catch (e) {
     const msg = String((e as Error)?.message || e);
     await db.from("wb_settings").update({ last_sync: new Date().toISOString(), last_error: msg }).eq("id", 1);
+    return { ok: false, error: msg };
+  }
+}
+
+async function syncGmail() {
+  const { data: settings } = await db.from("wb_settings").select("*").eq("id", 1).single();
+  const { data: rules } = await db.from("wb_rules").select("*");
+  const started = Date.now();
+  let seen = 0, saved = 0, ignored = 0, unreadable = 0;
+  try {
+    const q = (settings.gmail_query || "label:Benchwright").trim();
+    const list = await gget(`/messages?` + new URLSearchParams({ q, maxResults: "50", includeSpamTrash: "false" }));
+    const ids = (list.messages || []).map((m: any) => "gmail:" + m.id);
+    const { data: done } = ids.length ? await db.from("wb_mail").select("provider_msg_id").in("provider_msg_id", ids) : { data: [] };
+    const doneSet = new Set((done || []).map((d: any) => d.provider_msg_id));
+    const fresh = ids.filter((id: string) => !doneSet.has(id)).reverse(); // Gmail lists newest first; read oldest first
+    for (const pid of fresh.slice(0, 40)) {
+      if (Date.now() - started > 60000) break;
+      seen++;
+      const id = pid.slice(6);
+      const msg = await gget(`/messages/${id}?format=full`);
+      const pl = msg.payload || {};
+      const { html, text } = await gmailBodies(id, pl);
+      const meta = { id: pid, received: new Date(Number(msg.internalDate) || Date.now()).toISOString(), from: header(pl, "from"), to: [header(pl, "to"), header(pl, "delivered-to")].filter(Boolean).join(", "), subject: header(pl, "subject"), forwarder: emailsIn(header(pl, "from")) };
+      const r = parseEmail({ from: meta.from, to: meta.to, subject: meta.subject, html: html || undefined, text: html ? undefined : text, altText: html ? text : undefined });
+      await handleParsed(r, meta, settings, rules || []);
+      if (r.ignore) ignored++; else if (r.error) unreadable++; else saved++;
+    }
+    const result = `Checked ${seen} new email${seen === 1 ? "" : "s"}: ${saved} order update${saved === 1 ? "" : "s"}, ${ignored} skipped, ${unreadable} couldn't read`;
+    await db.from("wb_settings").update({ gmail_last_sync: new Date().toISOString(), gmail_last_result: result, gmail_last_error: null, gmail_connected: true }).eq("id", 1);
+    return { ok: true, result, seen, saved, ignored, unreadable };
+  } catch (e) {
+    const msg = String((e as Error)?.message || e);
+    await db.from("wb_settings").update({ gmail_last_sync: new Date().toISOString(), gmail_last_error: msg }).eq("id", 1);
     return { ok: false, error: msg };
   }
 }
@@ -223,8 +336,30 @@ Deno.serve(async (req) => {
     if (!ok) return json({ error: "forbidden" }, 403);
     const body = await req.json().catch(() => ({}));
     if (body?.reparse) return json(await reparse()); // maintenance: re-run templates on saved emails
-    if (!(await getPriv("zoho_refresh"))) return json({ ok: true, skipped: "not connected" });
-    return json(await sync());
+    const out: any = { ok: true };
+    if (await getPriv("zoho_refresh")) out.zoho = await sync();
+    if (await getPriv("gmail_refresh")) out.gmail = await syncGmail();
+    if (!out.zoho && !out.gmail) out.skipped = "not connected";
+    return json(out);
+  }
+
+  if (path === "/gmail/callback") {
+    const code = url.searchParams.get("code"), state = url.searchParams.get("state");
+    const saved = await getPriv("gmail_oauth_state");
+    const fail = (why: string) => Response.redirect(APP_URL + "#/sources?gmail=failed&why=" + encodeURIComponent(why), 302);
+    if (url.searchParams.get("error")) return fail(url.searchParams.get("error")!);
+    if (!code || !state || !saved || JSON.parse(saved).state !== state || JSON.parse(saved).exp < Date.now()) return fail("expired");
+    const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams({ code, client_id: GOOGLE_ID, client_secret: GOOGLE_SECRET, redirect_uri: G_REDIRECT, grant_type: "authorization_code" }) });
+    const j = await r.json();
+    if (!j.refresh_token) return fail(j.error || "no_refresh_token");
+    if (!String(j.scope || "").includes("gmail.readonly")) return fail("Gmail read access wasn't allowed on Google's screen");
+    await setPriv("gmail_refresh", j.refresh_token);
+    await setPriv("gmail_access", JSON.stringify({ token: j.access_token, exp: Date.now() + (Number(j.expires_in) || 3600) * 1000 }));
+    await db.from("wb_private").delete().eq("key", "gmail_oauth_state");
+    let address = null; try { address = (await gget("/profile")).emailAddress || null; } catch { /* shown on the next sync */ }
+    await db.from("wb_settings").update({ gmail_connected: true, gmail_address: address, gmail_last_error: null }).eq("id", 1);
+    return Response.redirect(APP_URL + "#/sources?gmail=connected", 302);
   }
 
   if (path === "/oauth/callback") {
@@ -248,7 +383,7 @@ Deno.serve(async (req) => {
 
   // Everything below needs a signed-in household member.
   const me = await member(req);
-  if (!me) return json({ error: "Sign in as a Workbench member" }, 401);
+  if (!me) return json({ error: "Sign in as a Benchwright member" }, 401);
 
   if (path === "/oauth/start") {
     if (!ZOHO_ID || !ZOHO_SECRET) return json({ error: "Add ZOHO_CLIENT_ID and ZOHO_CLIENT_SECRET to the function's secrets first." }, 400);
@@ -262,12 +397,28 @@ Deno.serve(async (req) => {
     await db.from("wb_settings").update({ zoho_connected: false }).eq("id", 1);
     return json({ ok: true });
   }
+  if (path === "/gmail/start") {
+    if (!GOOGLE_ID || !GOOGLE_SECRET) return json({ error: "Add GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET to the function's secrets first." }, 400);
+    const state = crypto.randomUUID();
+    await setPriv("gmail_oauth_state", JSON.stringify({ state, exp: Date.now() + 10 * 60000 }));
+    const body = await req.json().catch(() => ({}));
+    const auth = "https://accounts.google.com/o/oauth2/v2/auth?" + new URLSearchParams({ client_id: GOOGLE_ID, redirect_uri: G_REDIRECT, response_type: "code", scope: G_SCOPE, access_type: "offline", prompt: "consent", state, ...(body?.hint ? { login_hint: String(body.hint) } : {}) });
+    return json({ url: auth });
+  }
+  if (path === "/gmail/disconnect") {
+    const tok = await getPriv("gmail_refresh");
+    if (tok) await fetch("https://oauth2.googleapis.com/revoke?" + new URLSearchParams({ token: tok }), { method: "POST" }).catch(() => {});
+    await db.from("wb_private").delete().like("key", "gmail%");
+    await db.from("wb_settings").update({ gmail_connected: false, gmail_last_error: null }).eq("id", 1);
+    return json({ ok: true });
+  }
+  if (path === "/gmail/sync") return json(await syncGmail());
   if (path === "/sync") return json(await sync());
   if (path === "/reparse") return json(await reparse());
   if (path === "/folder") { // folder name changed: forget the cached id
     await db.from("wb_private").delete().like("key", "zoho_folder:%");
     return json({ ok: true });
   }
-  if (path === "/status") return json({ ok: true, templates: TEMPLATES.map(t => ({ id: t.id, store: t.store, reads: t.reads })), version: TEMPLATE_VERSION, redirect: REDIRECT, secrets: !!(ZOHO_ID && ZOHO_SECRET) });
+  if (path === "/status") return json({ ok: true, templates: TEMPLATES.map(t => ({ id: t.id, store: t.store, reads: t.reads })), version: TEMPLATE_VERSION, redirect: REDIRECT, secrets: !!(ZOHO_ID && ZOHO_SECRET), gmail_redirect: G_REDIRECT, gmail_secrets: !!(GOOGLE_ID && GOOGLE_SECRET) });
   return json({ error: "not found" }, 404);
 });

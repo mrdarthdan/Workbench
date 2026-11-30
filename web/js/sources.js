@@ -7,6 +7,9 @@ export function renderSources(params) {
   const z = params.get("zoho");
   if (z) { toast(z === "connected" ? "Zoho connected. Checking the folder now…" : "Zoho didn't connect. Try again."); history.replaceState(null, "", "#/sources");
     if (z === "connected") callFn("/sync").then(async r => { await loadAll(); toast(r.ok ? r.result : "First check failed: " + r.error); route(); }); }
+  const g = params.get("gmail");
+  if (g) { toast(g === "connected" ? "Gmail connected. Checking it now…" : "Gmail didn't connect" + (params.get("why") ? ` (${params.get("why")})` : "") + ". Try again."); history.replaceState(null, "", "#/sources");
+    if (g === "connected") callFn("/gmail/sync").then(async r => { await loadAll(); toast(r.ok ? "Gmail: " + r.result : "First Gmail check failed: " + r.error); route(); }); }
   if (!status) callFn("/status").then(r => { status = r; route(); }).catch(() => {});
   const set = S.settings || {};
   const unreadable = S.mail.filter(m => m.status === "unreadable");
@@ -18,10 +21,20 @@ export function renderSources(params) {
     [!!status?.secrets, "Client keys in Supabase", `In Supabase → Edge Functions → Secrets, add <code>ZOHO_CLIENT_ID</code> and <code>ZOHO_CLIENT_SECRET</code> from that client.`],
     [!!set.zoho_connected, "Connect", `Press <b>Connect Zoho</b> and approve read-only access.`]
   ];
+  const gRedirect = status?.gmail_redirect || "https://htkbjbfjipbrzidnafrs.supabase.co/functions/v1/workbench-mail/gmail/callback";
+  const gq = set.gmail_query || "label:Benchwright";
+  const gsteps = [
+    [!!status?.gmail_secrets, "Google Cloud project and Gmail API", `At <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">console.cloud.google.com</a>, make a project (e.g. "Benchwright"), then turn on the <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noopener">Gmail API</a>.`],
+    [!!status?.gmail_secrets, "Consent screen", `In <a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noopener">Google Auth Platform</a>: app name Benchwright, audience <b>External</b>, add your Gmail as a test user, then under <b>Audience</b> press <b>Publish app</b> (In production). Left in Testing, Google signs Benchwright out every 7 days. It stays unverified, which is fine for a household: Google just shows a warning screen when you connect.`],
+    [!!status?.gmail_secrets, "OAuth client", `Clients → Create client → <b>Web application</b>. Authorized redirect URI:<br><code style="word-break:break-all">${esc(gRedirect)}</code> <button class="btn ghost sm" id="copyG" type="button">Copy</button>`],
+    [!!status?.gmail_secrets, "Client keys in Supabase", `In Supabase → Edge Functions → Secrets, add <code>GOOGLE_CLIENT_ID</code> and <code>GOOGLE_CLIENT_SECRET</code> from that client.`],
+    [false, "Label in Gmail", `Make a Gmail filter that adds the label <b>Benchwright</b> to store emails (or change the search below). Only emails matching the search are read.`],
+    [!!set.gmail_connected, "Connect", `Press <b>Connect Gmail</b>, choose daniel.crowder@gmail.com, and allow read-only access. On the "Google hasn't verified this app" screen, choose Advanced → Go to Benchwright.`]
+  ];
 
   mount(`
   <div class="crumbs"><a href="#/">Home</a> / <a href="#/buy">Procurement</a> / Sources & rules</div>
-  <div><h1>Sources & rules</h1><p style="margin:6px 0 0;color:var(--ink2);max-width:760px">Every 15 minutes Benchwright checks one Zoho folder and reads each store email with a fixed template. No AI is used. Only the order details are saved; the email itself stays in Zoho.</p></div>
+  <div><h1>Sources & rules</h1><p style="margin:6px 0 0;color:var(--ink2);max-width:760px">Every 15 minutes Benchwright checks one Zoho folder and one Gmail search, and reads each store email with a fixed template. No AI is used. Only the order details are saved; the email itself stays in your mailbox.</p></div>
   <div class="pgrid">
     <div class="mainc stack" style="gap:22px">
       <section class="card">
@@ -34,6 +47,19 @@ export function renderSources(params) {
           <label class="row small" style="margin-left:auto">Folder <input class="i" id="folder" style="width:160px;height:36px" value="${esc(set.zoho_folder || "Workbench")}"><button class="btn sm" id="saveFolder">Save</button></label>
         </div>
         ${set.zoho_connected && !set.last_error ? "" : `<ol class="stack" style="margin:16px 0 0;padding-left:20px;gap:10px">${steps.map(([ok, t, d]) => `<li><b>${ok ? "✓ " : ""}${t}</b><div class="small" style="color:var(--ink2);line-height:1.5;margin-top:2px">${d}</div></li>`).join("")}</ol>`}
+      </section>
+
+      <section class="card">
+        <div class="spread"><h2>Gmail${set.gmail_address ? " · " + esc(set.gmail_address) : ""}</h2>
+          <span class="pill ${set.gmail_connected ? (set.gmail_last_error ? "p-bad" : "p-good") : "p-warn"}">${set.gmail_connected ? (set.gmail_last_error ? "Problem" : "Connected") : "Not connected"}</span></div>
+        <div class="small" style="margin-top:8px;color:var(--ink2)">${set.gmail_last_error ? `<span style="color:var(--bad)">${esc(set.gmail_last_error)}</span>` : set.gmail_last_result ? esc(set.gmail_last_result) + " · " + fmtWhen(set.gmail_last_sync) : "No checks yet."}</div>
+        <div class="row" style="margin-top:14px">
+          <button class="btn primary" id="gConnect">${set.gmail_connected ? "Reconnect Gmail" : "Connect Gmail"}</button>
+          ${set.gmail_connected ? `<button class="btn" id="gSync">Sync now</button><button class="btn danger" id="gDisc">Disconnect</button>` : ""}
+          <label class="row small" style="margin-left:auto">Search <input class="i" id="gQuery" style="width:200px;height:36px" value="${esc(gq)}" aria-label="Gmail search"><button class="btn sm" id="gSave">Save</button></label>
+        </div>
+        <div class="tiny muted" style="margin-top:8px">Uses Gmail's search words, e.g. <code>label:Benchwright</code> or <code>label:Benchwright newer_than:90d</code>. Restaurant and medical receipts are always skipped.</div>
+        ${set.gmail_connected && !set.gmail_last_error ? "" : `<ol class="stack" style="margin:16px 0 0;padding-left:20px;gap:10px">${gsteps.map(([ok, t, d]) => `<li><b>${ok ? "✓ " : ""}${t}</b><div class="small" style="color:var(--ink2);line-height:1.5;margin-top:2px">${d}</div></li>`).join("")}</ol>`}
       </section>
 
       <section class="card">
@@ -73,11 +99,17 @@ export function renderSources(params) {
     const sn = $("#syncNow", main); if (sn) sn.onclick = async () => { sn.disabled = true; sn.textContent = "Checking…"; const r = await callFn("/sync"); await loadAll(); toast(r.ok ? r.result : "Sync failed: " + r.error); route(); };
     const dc = $("#disc", main); if (dc) dc.onclick = async () => { if (!confirm("Disconnect Zoho? Benchwright stops checking for new orders. Saved orders stay.")) return; await callFn("/disconnect"); await loadAll(); route(); };
     $("#saveFolder").onclick = async () => { const v = $("#folder").value.trim(); if (!v) return; await save("wb_settings", { id: 1, zoho_folder: v }); await callFn("/folder"); S.settings.zoho_folder = v; toast("Folder saved"); };
+    $("#gConnect").onclick = async () => { const r = await callFn("/gmail/start", { hint: "daniel.crowder@gmail.com" }); if (r.url) location.href = r.url; else toast(r.error || "Couldn't start"); };
+    const gs = $("#gSync", main); if (gs) gs.onclick = async () => { gs.disabled = true; gs.textContent = "Checking…"; const r = await callFn("/gmail/sync"); await loadAll(); toast(r.ok ? r.result : "Gmail sync failed: " + r.error); route(); };
+    const gd = $("#gDisc", main); if (gd) gd.onclick = async () => { if (!confirm("Disconnect Gmail? Benchwright stops reading it and gives up its access. Saved orders stay.")) return; await callFn("/gmail/disconnect"); await loadAll(); route(); };
+    $("#gSave").onclick = async () => { const v = $("#gQuery").value.trim(); if (!v) return; await save("wb_settings", { id: 1, gmail_query: v }); S.settings.gmail_query = v; toast("Search saved"); };
+    const cg = $("#copyG", main); if (cg) cg.onclick = () => { navigator.clipboard.writeText(gRedirect); toast("Copied"); };
     const cr = $("#copyR", main); if (cr) cr.onclick = () => { navigator.clipboard.writeText(redirect); toast("Copied"); };
     const rp = $("#reparse", main); if (rp) rp.onclick = async () => { const r = await callFn("/reparse"); await loadAll(); toast(`${r.fixed || 0} read on the second try`); route(); };
     $$("[data-ignore]", main).forEach(b => b.onclick = async () => { await sb.from("wb_mail").update({ status: "ignored", body_text: null }).eq("id", b.dataset.ignore); S.mail = S.mail.filter(m => m.id !== b.dataset.ignore); route(); });
     $$("[data-manual]", main).forEach(b => b.onclick = () => { const m = S.mail.find(x => x.id === b.dataset.manual);
-      const store = /amazon/i.test(m.from_addr || "") ? "Amazon" : /homedepot/i.test(m.from_addr || "") ? "Home Depot" : (m.from_addr || "").replace(/.*@/, "").replace(/>.*/, "").split(".").slice(-2, -1)[0] || "";
+      const dn = (/^\s*"?([^"<]+?)"?\s*</.exec(m.from_addr || "") || [])[1];
+      const store = /amazon/i.test(m.from_addr || "") ? "Amazon" : /homedepot/i.test(m.from_addr || "") ? "Home Depot" : dn && !/@/.test(dn) ? dn.trim() : (m.from_addr || "").replace(/.*@/, "").replace(/>.*/, "").split(".").slice(-2, -1)[0] || "";
       receiptDialog({ store: store.charAt(0).toUpperCase() + store.slice(1), date: (m.received_at || "").slice(0, 10), mailId: m.id }); });
     $$("[data-delr]", main).forEach(b => b.onclick = async () => { await remove("wb_rules", b.dataset.delr); S.rules = S.rules.filter(r => r.id !== b.dataset.delr); route(); });
     $("#addRule").onsubmit = async e => { e.preventDefault(); const f = e.target;
