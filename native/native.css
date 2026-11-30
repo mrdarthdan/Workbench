@@ -1,0 +1,11 @@
+/* iPhone app only: keep content clear of the notch / Dynamic Island and the home indicator.
+   The web version gets this from Safari's own toolbars. */
+html.native .main{padding-top:calc(18px + env(safe-area-inset-top))}
+html.native .login{margin-top:calc(8vh + env(safe-area-inset-top))}
+html.native dialog{max-height:calc(100vh - env(safe-area-inset-top) - env(safe-area-inset-bottom) - 24px)}
+@media (min-width: 861px){
+  html.native .side{padding-top:calc(22px + env(safe-area-inset-top))}
+}
+/* No rubber-band bounce or long-press callouts on buttons, like a native app. */
+html.native, html.native body{overscroll-behavior:none}
+html.native button, html.native .btn, html.native .kcard, html.native .node{-webkit-touch-callout:none;-webkit-user-select:none;user-select:none}

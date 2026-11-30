@@ -1,0 +1,9 @@
+{
+  "appId": "com.crowder.workbench",
+  "appName": "Workbench",
+  "webDir": "www",
+  "ios": {
+    "contentInset": "never",
+    "backgroundColor": "#F4F2ED"
+  }
+}
