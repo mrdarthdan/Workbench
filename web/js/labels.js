@@ -113,7 +113,7 @@ export async function printLabels(specs) {
   $("#lsz", d).onchange = build;
   $("#lgo", d).onclick = async () => {
     if (navigator.canShare && navigator.canShare({ files })) {
-      try { await navigator.share({ files, title: "Workbench labels" }); d.close(); } catch (e) { if (e.name !== "AbortError") toast("Sharing failed: " + e.message); }
+      try { await navigator.share({ files, title: "Benchwright labels" }); d.close(); } catch (e) { if (e.name !== "AbortError") toast("Sharing failed: " + e.message); }
     } else {
       files.forEach(f => { const a = document.createElement("a"); a.href = URL.createObjectURL(f); a.download = f.name; document.body.appendChild(a); a.click(); a.remove(); });
       toast("Labels downloaded. Open them in your printer's app."); d.close();

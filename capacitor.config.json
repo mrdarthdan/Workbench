@@ -1,6 +1,6 @@
 {
-  "appId": "com.crowder.workbench",
-  "appName": "Workbench",
+  "appId": "com.crowder.benchwright",
+  "appName": "Benchwright",
   "webDir": "www",
   "ios": {
     "contentInset": "never",

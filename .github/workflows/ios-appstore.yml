@@ -1,6 +1,6 @@
 name: iOS App Store / TestFlight upload
 
-# Builds Workbench for iPhone and iPad, signs it with the Apple Distribution certificate and
+# Builds Benchwright for iPhone and iPad, signs it with the Apple Distribution certificate and
 # the App Store provisioning profile, and uploads it to App Store Connect. After Apple finishes
 # processing (10-30 min), it shows up in TestFlight.
 #
@@ -9,7 +9,7 @@ name: iOS App Store / TestFlight upload
 #
 # Repository secrets used (the same values as the other Crowder apps, except the profile):
 #   IOS_DIST_P12_BASE64, IOS_DIST_P12_PASSWORD   Apple Distribution certificate + key
-#   IOS_PROFILE_APP_BASE64                       App Store profile for com.crowder.workbench
+#   IOS_PROFILE_APP_BASE64                       App Store profile for com.crowder.benchwright
 #   ASC_KEY_ID, ASC_ISSUER_ID, ASC_KEY_P8        App Store Connect API key (P8 pasted as text)
 
 on:
@@ -17,7 +17,7 @@ on:
 
 env:
   TEAM_ID: GMPMR5FAV6
-  APP_ID: com.crowder.workbench
+  APP_ID: com.crowder.benchwright
 
 jobs:
   appstore:
@@ -53,21 +53,21 @@ jobs:
       - name: App icon and launch screen
         run: npx capacitor-assets generate --ios --assetPath assets
 
-      - name: Info.plist (camera and photo prompts, app name, workbench:// link, version)
+      - name: Info.plist (camera and photo prompts, app name, benchwright:// link, version)
         run: |
           set -euo pipefail
           plist=ios/App/App/Info.plist
-          plutil -replace NSCameraUsageDescription -string "Workbench uses the camera to scan barcodes and labels, and to take photos of your items." "$plist"
-          plutil -replace NSPhotoLibraryUsageDescription -string "Workbench lets you add photos of your items from your library." "$plist"
-          plutil -replace NSPhotoLibraryAddUsageDescription -string "Workbench can save label images to your photos so you can print them." "$plist"
-          plutil -replace CFBundleDisplayName -string "Workbench" "$plist"
+          plutil -replace NSCameraUsageDescription -string "Benchwright uses the camera to scan barcodes and labels, and to take photos of your items." "$plist"
+          plutil -replace NSPhotoLibraryUsageDescription -string "Benchwright lets you add photos of your items from your library." "$plist"
+          plutil -replace NSPhotoLibraryAddUsageDescription -string "Benchwright can save label images to your photos so you can print them." "$plist"
+          plutil -replace CFBundleDisplayName -string "Benchwright" "$plist"
           plutil -replace ITSAppUsesNonExemptEncryption -bool NO "$plist"
-          # workbench:// opens the app (for links from Crowder Desk and the other apps).
-          plutil -replace CFBundleURLTypes -json '[{"CFBundleURLName":"com.crowder.workbench","CFBundleURLSchemes":["workbench"]}]' "$plist"
+          # benchwright:// opens the app (for links from Crowder Desk and the other apps).
+          plutil -replace CFBundleURLTypes -json '[{"CFBundleURLName":"com.crowder.benchwright","CFBundleURLSchemes":["benchwright"]}]' "$plist"
           # Version from package.json; build number goes up with every run.
           plutil -replace CFBundleShortVersionString -string "$(node -p "require('./package.json').version")" "$plist"
           plutil -replace CFBundleVersion -string "${{ github.run_number }}" "$plist"
-          plutil -p "$plist" | grep -E "NSCamera|NSPhoto|CFBundleDisplayName|CFBundle.*Version|ITSAppUses|workbench" || true
+          plutil -p "$plist" | grep -E "NSCamera|NSPhoto|CFBundleDisplayName|CFBundle.*Version|ITSAppUses|benchwright" || true
 
       - name: Sync web files and plugins into the iOS project
         run: npx cap sync ios
@@ -146,8 +146,8 @@ jobs:
           codesign --verify --deep --strict "$a"
           codesign -d --entitlements - --xml "$a" | plutil -p -
 
-          (cd pkg && zip -qry ../out/Workbench.ipa Payload)
-          ls -lh out/Workbench.ipa
+          (cd pkg && zip -qry ../out/Benchwright.ipa Payload)
+          ls -lh out/Benchwright.ipa
 
       - name: Validate and upload to App Store Connect
         env:
@@ -158,16 +158,16 @@ jobs:
           set -euo pipefail
           mkdir -p ~/.appstoreconnect/private_keys
           printf '%s\n' "$ASC_KEY_P8" > ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
-          xcrun altool --validate-app -f out/Workbench.ipa -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
-          xcrun altool --upload-app -f out/Workbench.ipa -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+          xcrun altool --validate-app -f out/Benchwright.ipa -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+          xcrun altool --upload-app -f out/Benchwright.ipa -t ios --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
           echo "Uploaded. It appears in App Store Connect > TestFlight after processing (10-30 min)."
 
       - name: Keep the signed .ipa
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: workbench-appstore
-          path: out/Workbench.ipa
+          name: benchwright-appstore
+          path: out/Benchwright.ipa
           if-no-files-found: ignore
           retention-days: 14
 

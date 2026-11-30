@@ -221,7 +221,7 @@ export function orderDialog(o) {
       catch (err) { b.disabled = false; }
     });
     $$("[data-rmline]", d).forEach(b => b.onclick = () => deleteLine(S.items.find(x => x.id === b.dataset.rmline), () => { route(); orderDialog(o); }));
-    $("#delO", d).onclick = async () => { if (!confirm("Delete this order and its items from Workbench? The email stays in Zoho.")) return;
+    $("#delO", d).onclick = async () => { if (!confirm("Delete this order and its items from Benchwright? The email stays in Zoho.")) return;
       await remove("wb_orders", o.id); S.orders = S.orders.filter(x => x.id !== o.id); S.items = S.items.filter(x => x.order_id !== o.id); closeDialog(); route(); };
   });
 }

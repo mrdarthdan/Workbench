@@ -23,7 +23,7 @@ export async function renderScan(params) {
     <div class="herechip"><button class="btn sm" id="here">${here ? `${modeVerb()}: ${esc(locPath(here.id))} ✕` : "Scan a location label first, or tap to pick one"}</button></div>
     <div class="sheet" id="sheet">
       <form class="row" id="typed" style="flex-wrap:nowrap"><input class="i" id="tcode" placeholder="Type a code, barcode or serial" aria-label="Type a code" autocomplete="off"><button class="btn">Find</button></form>
-      <div id="result"><div class="small muted" style="text-align:center;padding:8px">Scan a barcode, a Workbench tag or a location label.</div></div>
+      <div id="result"><div class="small muted" style="text-align:center;padding:8px">Scan a barcode, a Benchwright tag or a location label.</div></div>
       <div class="small muted" style="text-align:center">${done ? `This session: ${done} saved` : "Nothing saves until you confirm"}</div>
     </div>
   </div>`, "#/scan", async main => {
@@ -57,7 +57,7 @@ function handle(raw) {
     $("#go").onclick = resume; return;
   }
   if (hit.type === "unknown") {
-    r.innerHTML = `<div class="scard"><div class="small" style="color:#A14A10;font-weight:600">Not in Workbench yet</div><div class="stitle" style="font-family:ui-monospace,Menlo,monospace;font-size:16px;word-break:break-all">${esc(raw)}</div>
+    r.innerHTML = `<div class="scard"><div class="small" style="color:#A14A10;font-weight:600">Not in Benchwright yet</div><div class="stitle" style="font-family:ui-monospace,Menlo,monospace;font-size:16px;word-break:break-all">${esc(raw)}</div>
       <div class="small muted">Add it once and the next scan of this barcode finds it.</div>
       <div class="row" style="margin-top:10px"><button class="btn sm" id="skip">Scan again</button><button class="btn sm primary" id="add">Add new item</button></div></div>`;
     $("#skip").onclick = resume;

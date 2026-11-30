@@ -1,8 +1,8 @@
 {
-  "name": "workbench",
+  "name": "benchwright",
   "version": "0.1.0",
   "private": true,
-  "description": "Workbench: projects, programs, procurement and inventory for the person doing the work. Web app on vPages plus an iPhone app.",
+  "description": "Benchwright: projects, programs, procurement and inventory for the person doing the work. Web app on vPages plus an iPhone app.",
   "type": "module",
   "scripts": {
     "build:www": "node scripts/build-www.mjs",

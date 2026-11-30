@@ -13,7 +13,7 @@ export function renderSettings() {
         <p class="small muted" style="margin:4px 0 10px">People who can sign in. A new person creates their account on the sign-in page with the email listed here.</p>
         ${S.members.map(m => `<div class="mrow"><span><b>${esc(m.name)}</b> · ${esc(m.email)}</span><span class="pill ${m.user_id ? "p-good" : "p-warn"}">${m.user_id ? "Signed in" : "Invited"}</span></div>`).join("")}
         <form class="row" id="addM" style="margin-top:12px"><input class="i" style="width:160px" name="nm" placeholder="Name" required aria-label="Name"><input class="i grow" name="em" type="email" placeholder="Email" required aria-label="Email"><button class="btn">Invite</button></form>
-        <p class="tiny muted" style="margin:8px 0 0">Workbench doesn't send the invite. Tell them to open darthdan.vpages.site/workbench and choose "First time? Create an account".</p>
+        <p class="tiny muted" style="margin:8px 0 0">Benchwright doesn't send the invite. Tell them to open darthdan.vpages.site/benchwright and choose "First time? Create an account".</p>
       </section>
       <section class="card">
         <h2>Who ordered it</h2>

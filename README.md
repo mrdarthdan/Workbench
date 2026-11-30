@@ -1,4 +1,4 @@
-# Workbench
+# Benchwright
 
 Projects, programs, procurement and inventory for the person doing the work. Built by someone who has spent a decade in technical and supply chain roles: the planning tools (boards, critical path, Gantt) sit next to the parts, the orders and the stock that the plans depend on.
 
@@ -12,7 +12,7 @@ Data lives in Supabase, behind row-level security. Only invited household member
 
 | Folder | What it is |
 | --- | --- |
-| `web/` | The app exactly as published on vPages (https://darthdan.vpages.site/workbench/). Publish it there as is. |
+| `web/` | The app exactly as published on vPages (https://darthdan.vpages.site/benchwright/). Publish it there as is. |
 | `native/` | iPhone-only extras: the share sheet for labels, safe-area spacing, and account-email links that point at the website. |
 | `scripts/build-www.mjs` | Builds `www/` for the phone from `web/` + `native/`: bundles supabase-js, adds the Capacitor plugin scripts, and swaps in the iPhone versions of a few lines. `web/` itself never changes. |
 | `assets/` | App icon (1024×1024) and launch screens. |
@@ -25,9 +25,9 @@ The app is the web app wrapped with [Capacitor](https://capacitorjs.com/). It ne
 
 One-time setup, the same as the other Crowder apps:
 
-1. **App ID:** in the Apple Developer portal, Identifiers → + → App IDs → App, bundle ID `com.crowder.workbench` (explicit). No extra capabilities needed.
-2. **App Store Connect app:** Apps → + → New App, iOS, bundle ID `com.crowder.workbench`, SKU `workbench`. Name: **Benchwright** (it must be unique across the whole App Store, and plain "Workbench" is taken). Subtitle: "Plan, source & build the work". The name on the home screen stays "Workbench".
-3. **Provisioning profile:** Profiles → + → Distribution → App Store Connect, for `com.crowder.workbench`, with your Apple Distribution certificate. Download it and base64 it (`base64 -i Workbench.mobileprovision | pbcopy` on a Mac, or `[Convert]::ToBase64String([IO.File]::ReadAllBytes("Workbench.mobileprovision"))` in PowerShell).
+1. **App ID:** in the Apple Developer portal, Identifiers → + → App IDs → App, bundle ID `com.crowder.benchwright` (explicit). No extra capabilities needed.
+2. **App Store Connect app:** Apps → + → New App, iOS, bundle ID `com.crowder.benchwright`, SKU `benchwright`. Name: **Benchwright**. Subtitle: "Plan, source & build the work".
+3. **Provisioning profile:** Profiles → + → Distribution → App Store Connect, for `com.crowder.benchwright`, with your Apple Distribution certificate. Download it and base64 it (`base64 -i Benchwright.mobileprovision | pbcopy` on a Mac, or `[Convert]::ToBase64String([IO.File]::ReadAllBytes("Benchwright.mobileprovision"))` in PowerShell).
 4. **Repository secrets** (Settings → Secrets and variables → Actions): copy `IOS_DIST_P12_BASE64`, `IOS_DIST_P12_PASSWORD`, `ASC_KEY_ID`, `ASC_ISSUER_ID` and `ASC_KEY_P8` from the other app repos (same values), and add `IOS_PROFILE_APP_BASE64` with the new profile.
 5. **Run it:** Actions → "iOS App Store / TestFlight upload" → Run workflow. About 10–30 minutes after it finishes, the build shows up in TestFlight.
 
@@ -37,8 +37,12 @@ Bump `version` in `package.json` for each new release; the build number goes up 
 
 - **You:** add yourself to an Internal Testing group in TestFlight. Internal builds need no review.
 - **Family:** either add them as App Store Connect users and put them in the internal group (no review, up to 100 people), or invite them by email as external testers (the first build goes through Beta App Review; give the reviewer a test login in "Test Information").
-- They also need a Workbench login: add their email in Workbench → Settings, then they create their account in the app.
+- They also need a Benchwright login: add their email in Benchwright → Settings, then they create their account in the app.
 
 ## Wider release
 
 Later, the plan is to mirror Plico: an open source, self-hostable version for others to run on their own Supabase, and possibly a hosted version. The iPhone app here stays a personal build for this household.
+
+## Names behind the scenes
+
+Benchwright was called Workbench while it was first built. A few internal names keep the old one, because changing them would break something that works: the database tables (`wb_…`), the edge function (`workbench-mail`, which Zoho's sign-in redirect points at), the browser storage key that keeps you signed in (`workbench-auth`), and the "Workbench" mail folder and filter in Zoho.

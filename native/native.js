@@ -6,7 +6,7 @@
 // 2. Account emails (sign up, password reset) link to the vPages site, because a
 //    capacitor://localhost link can't open from Mail.
 (function () {
-  window.WB_SITE = "https://darthdan.vpages.site/workbench/";
+  window.WB_SITE = "https://darthdan.vpages.site/benchwright/";
   document.documentElement.classList.add("native");
 
   // The plugin scripts (dist/plugin.js) put each plugin on a global like window.capacitorShare.
@@ -24,7 +24,7 @@
   });
 
   // files: File[] (PNG labels). Writes them to the app's cache, then opens the share sheet.
-  window.wbNativeShare = async (files, title = "Workbench labels") => {
+  window.wbNativeShare = async (files, title = "Benchwright labels") => {
     const { Filesystem, Share } = P();
     if (!Filesystem || !Share) throw new Error("Sharing isn't available in this build");
     const uris = [];

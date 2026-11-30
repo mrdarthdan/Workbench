@@ -152,7 +152,7 @@ export function shell(inner, active) {
   const stock = S.items.filter(i => !i.inv_status && ["delivered", "checked_in"].includes(S.orders.find(o => o.id === i.order_id)?.status)).length;
   return `<div class="shell">
   <nav class="side" aria-label="Main">
-    <a class="brand" href="#/"><i>W</i>Workbench</a>
+    <a class="brand" href="#/"><i>B</i>Benchwright</a>
     <div class="nav">${NAV.map(([h, n]) => `<a href="${h}" class="${active === h ? "on" : ""}"><span>${n}</span>${h === "#/buy" && open ? `<span class="badge">${open}</span>` : h === "#/sources" && bad ? `<span class="badge">${bad}</span>` : h === "#/inv" && stock ? `<span class="badge" title="To put away">${stock}</span>` : ""}</a>`).join("")}</div>
     <div class="nav"><div class="lbl">Spaces</div>
       ${S.spaces.map(s => `<a href="#/space/${s.id}" class="${active === "space:" + s.id ? "on" : ""}"><span class="row" style="gap:10px"><span class="dot" style="background:${s.color}"></span>${esc(s.name)}</span><span class="n">${S.projects.filter(p => p.space_id === s.id && !["done", "archived"].includes(p.status)).length}</span></a>`
@@ -203,7 +203,7 @@ window.addEventListener("hashchange", route);
 function renderLogin(msg = "", mode = "in") {
   const up = mode === "up";
   $("#app").innerHTML = `<form class="login" id="lf">
-    <div class="brand" style="padding:0;color:var(--ink)"><i>W</i>Workbench</div>
+    <div class="brand" style="padding:0;color:var(--ink)"><i>B</i>Benchwright</div>
     <p class="muted" style="margin:0">${up ? "Create your account with the email you were invited with." : "Projects for the house, hobbies and side business."}</p>
     <label class="f">Email<input class="i" id="em" type="email" autocomplete="username" required></label>
     <label class="f">Password<input class="i" id="pw" type="password" autocomplete="${up ? "new-password" : "current-password"}" minlength="8" required></label>
@@ -227,9 +227,9 @@ function renderLogin(msg = "", mode = "in") {
 
 async function start(user) {
   S.user = user;
-  $("#app").innerHTML = `<div class="boot">Loading Workbench…</div>`;
+  $("#app").innerHTML = `<div class="boot">Loading Benchwright…</div>`;
   const { data: name, error } = await sb.rpc("wb_claim");
-  if (error || !name) { await sb.auth.signOut(); S.user = null; renderLogin("This account isn't part of the Workbench household. Ask Daniel to add your email in Settings."); return; }
+  if (error || !name) { await sb.auth.signOut(); S.user = null; renderLogin("This account isn't part of the Benchwright household. Ask Daniel to add your email in Settings."); return; }
   S.me = name;
   try { await loadAll(); } catch (e) { $("#app").innerHTML = `<div class="boot">Couldn't load: ${esc(e.message)}</div>`; return; }
   route();
