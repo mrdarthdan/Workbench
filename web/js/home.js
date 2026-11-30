@@ -45,7 +45,7 @@ export function renderHome(spaceId) {
     <div class="card stat"><div class="l">Active projects</div><div class="v">${live.length}</div><div class="s">${sp ? "in " + esc(sp.name) : "across " + S.spaces.length + " spaces"}</div></div>
     <div class="card stat"><div class="l">Due this week</div><div class="v">${week.length}</div><div class="s">${overdue ? overdue + " overdue" : "none overdue"}</div></div>
     <div class="card stat"><div class="l">Spent this month</div><div class="v">${money(spentMonth)}</div><div class="s">orders + expenses</div></div>
-    <a class="card stat" href="#/buy" style="text-decoration:none;color:inherit"><div class="l">Orders on the way</div><div class="v">${arriving}</div><div class="s">${S.items.filter(i => !i.project_id && !i.household).length} need a project</div></a>
+    <a class="card stat" href="#/buy" style="text-decoration:none;color:inherit"><div class="l">Orders on the way</div><div class="v">${arriving}</div><div class="s">${S.items.filter(i => !i.project_id && !i.cost_center_id && !i.household).length} need a project</div></a>
   </section>
   <section class="spaces" aria-label="Spaces">
     ${spaces.map(s => {

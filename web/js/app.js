@@ -18,7 +18,7 @@ export const FN = SB_URL + "/functions/v1/workbench-mail";
 // ---------- state ----------
 export const S = {
   user: null, me: null, spaces: [], programs: [], projects: [], tasks: [], orders: [], items: [], events: [], rules: [],
-  parts: [], hours: [], expenses: [], entries: [], members: [], settings: null, mail: [], locs: null, inv: null, moves: [], loaded: false
+  parts: [], hours: [], expenses: [], entries: [], members: [], costCenters: [], settings: null, mail: [], locs: null, inv: null, moves: [], loaded: false
 };
 
 // ---------- helpers ----------
@@ -44,17 +44,45 @@ export function colorOf(p) { return space(p?.space_id)?.color || "#B5AFA3"; }
 export function projectTasks(pid) { return S.tasks.filter(t => t.project_id === pid).sort((a, b) => a.sort - b.sort || (a.created_at < b.created_at ? -1 : 1)); }
 export function hasMod(p, m) { return (p.modules || []).includes(m); }
 
+// ---------- program cost centers ----------
+// A cost center belongs to a program and collects spending shared by its projects (a tool, a
+// subscription, a developer account). Order lines and expenses are charged to a project OR a cost center.
+export const costCenter = id => (S.costCenters || []).find(c => c.id === id);
+export const programCostCenters = gid => (S.costCenters || []).filter(c => c.program_id === gid).sort((a, b) => a.sort - b.sort || a.name.localeCompare(b.name));
+const lineCost = i => (Number(i.price) || 0) * (Number(i.qty) || 1);
+export function costCenterStats(cc) {
+  const items = S.items.filter(i => i.cost_center_id === cc.id);
+  const ex = S.expenses.filter(e => e.cost_center_id === cc.id && e.kind === "expense");
+  const spent = items.reduce((s, i) => s + lineCost(i), 0) + ex.reduce((s, e) => s + Number(e.amount), 0);
+  const projects = S.projects.filter(p => p.program_id === cc.program_id && p.status !== "archived");
+  return { items, ex, spent, projects, each: cc.split === "even" && projects.length ? spent / projects.length : 0 };
+}
+// A charge target in a <select>: a project id, or "cc:<id>" for a cost center.
+export const chargeValue = x => x?.cost_center_id ? "cc:" + x.cost_center_id : (x?.project_id || "");
+export const parseCharge = v => String(v || "").startsWith("cc:") ? { project_id: null, cost_center_id: v.slice(3) } : { project_id: v || null, cost_center_id: null };
+export const chargeName = x => x?.cost_center_id ? (costCenter(x.cost_center_id)?.name || "Cost center") : (project(x?.project_id)?.name || "");
+export function chargeOptions(sel, blank = "No project") {
+  const live = S.projects.filter(p => !["archived"].includes(p.status));
+  const ccs = (S.costCenters || []).map(c => ({ c, g: (S.programs || []).find(g => g.id === c.program_id) })).filter(x => x.g && x.g.status !== "archived");
+  return `<option value="">${esc(blank)}</option>` + S.spaces.map(s => { const ps = live.filter(p => p.space_id === s.id); return ps.length ? `<optgroup label="${esc(s.name)}">${ps.map(p => `<option value="${p.id}" ${sel === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</optgroup>` : ""; }).join("")
+    + (ccs.length ? `<optgroup label="Shared cost centers">${ccs.map(({ c, g }) => `<option value="cc:${c.id}" ${sel === "cc:" + c.id ? "selected" : ""}>${esc(g.name)} · ${esc(c.name)}</option>`).join("")}</optgroup>` : "");
+}
+
 export function projectStats(p) {
   const ts = projectTasks(p.id);
   const done = ts.filter(t => t.status === "done").length;
   const items = S.items.filter(i => i.project_id === p.id);
-  const ordered = items.reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.qty) || 1), 0);
+  const ordered = items.reduce((s, i) => s + lineCost(i), 0);
   const ex = S.expenses.filter(e => e.project_id === p.id);
-  const spent = ordered + ex.filter(e => e.kind === "expense").reduce((s, e) => s + Number(e.amount), 0);
+  const direct = ordered + ex.filter(e => e.kind === "expense").reduce((s, e) => s + Number(e.amount), 0);
+  // This project's even share of its program's shared cost centers.
+  const shares = p.program_id && p.status !== "archived" ? programCostCenters(p.program_id).filter(c => c.split === "even").map(c => ({ c, amt: costCenterStats(c).each })).filter(x => x.amt) : [];
+  const shared = shares.reduce((s, x) => s + x.amt, 0);
+  const spent = direct + shared;
   const income = ex.filter(e => e.kind === "income").reduce((s, e) => s + Number(e.amount), 0);
   const minutes = S.hours.filter(h => h.project_id === p.id).reduce((s, h) => s + h.minutes, 0);
   const next = ts.find(t => t.status === "doing") || ts.find(t => t.status === "todo");
-  return { total: ts.length, done, pct: ts.length ? Math.round(done / ts.length * 100) : 0, spent, income, minutes, next };
+  return { total: ts.length, done, pct: ts.length ? Math.round(done / ts.length * 100) : 0, spent, direct, shared, shares, income, minutes, next };
 }
 
 // The household's days off (Daniel's work holidays).
@@ -105,11 +133,11 @@ export async function loadAll() {
     q("wb_order_events", "at"), q("wb_rules"), q("wb_parts", "created_at"), q("wb_hours", "worked_on"), q("wb_expenses", "spent_on"),
     q("wb_entries", "created_at"), q("wb_members"), sb.from("wb_settings").select("*").eq("id", 1).maybeSingle(),
     sb.from("wb_mail").select("id,received_at,from_addr,subject,store,kind,status,error,order_id").neq("status", "ignored").order("received_at", { ascending: false }).limit(200),
-    q("wb_programs", "sort")
+    q("wb_programs", "sort"), q("wb_cost_centers", "sort")
   ]);
   const err = res.find(r => r.error); if (err) throw err.error;
   [S.spaces, S.projects, S.tasks, S.orders, S.items, S.events, S.rules, S.parts, S.hours, S.expenses, S.entries, S.members] = res.slice(0, 12).map(r => r.data || []);
-  S.settings = res[12].data; S.mail = res[13].data || []; S.programs = res[14].data || [];
+  S.settings = res[12].data; S.mail = res[13].data || []; S.programs = res[14].data || []; S.costCenters = res[15].data || [];
   S.orders.sort((a, b) => (b.ordered_at || b.created_at).localeCompare(a.ordered_at || a.created_at));
   try { await reloadInv(); } catch (e) { console.warn("inventory", e); }
   S.loaded = true;
@@ -147,7 +175,7 @@ export const closeDialog = () => $("#dlg").close();
 // ---------- shell ----------
 const NAV = [["#/", "Home"], ["#/buy", "Procurement"], ["#/inv", "Inventory"], ["#/scan", "Scan"], ["#/sources", "Sources & rules"], ["#/settings", "Settings"]];
 export function shell(inner, active) {
-  const open = S.items.filter(i => !i.project_id && !i.household).length;
+  const open = S.items.filter(i => !i.project_id && !i.cost_center_id && !i.household).length;
   const bad = S.mail.filter(m => m.status === "unreadable").length;
   const stock = S.items.filter(i => !i.inv_status && ["delivered", "checked_in"].includes(S.orders.find(o => o.id === i.order_id)?.status)).length;
   return `<div class="shell">

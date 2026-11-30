@@ -1,4 +1,4 @@
-import { S, $, $$, esc, mount, money, money2, project, space, colorOf, projectTasks, projectStats, hasMod, save, remove, toast, route, go,
+import { S, $, $$, esc, mount, money, money2, project, space, colorOf, projectTasks, projectStats, costCenterStats, hasMod, save, remove, toast, route, go,
   openDialog, closeDialog, parseDay, ymd, addDays, dayDiff, fmtDay, today, holidayMap, MODULES, METHODS } from "./app.js";
 import { statusPill } from "./home.js";
 
@@ -304,13 +304,14 @@ function modulePanels(p) {
   const out = [];
   const st = projectStats(p);
   const items = S.items.filter(i => i.project_id === p.id);
-  if (hasMod(p, "budget") || items.length) {
+  if (hasMod(p, "budget") || items.length || st.shared) {
     const ex = S.expenses.filter(e => e.project_id === p.id && e.kind === "expense");
     out.push(panel("Spending", `
       ${p.budget ? `<div class="bar"><i style="width:${Math.min(100, st.spent / p.budget * 100)}%;background:${st.spent > p.budget ? "var(--bad)" : colorOf(p)}"></i></div><div class="spread small muted" style="margin:6px 0 4px"><span>${money(st.spent)} spent</span><span>${money(p.budget)} budget</span></div>` : ""}
       ${items.map(i => { const o = S.orders.find(o => o.id === i.order_id); return `<div class="mrow"><span>${esc(i.name)}${i.is_category ? '<span class="cat">category</span>' : ""}<br><span class="tiny muted">${esc(o?.store || "")} · ${statusText(o?.status)}</span></span><span>${money2((Number(i.price) || 0) * (Number(i.qty) || 1))}</span></div>`; }).join("")}
       ${ex.map(e => `<div class="mrow"><span>${esc(e.note || "Expense")}<br><span class="tiny muted">${fmtDay(e.spent_on)}</span></span><span class="row">${money2(e.amount)}<button class="btn ghost sm" data-delx="${e.id}" aria-label="Remove">×</button></span></div>`).join("")}
-      ${!items.length && !ex.length ? `<div class="small muted">Orders assigned to this project and receipts you add show up here.</div>` : ""}
+      ${st.shares.map(({ c, amt }) => `<div class="mrow"><span>Share of ${esc(c.name)}<br><span class="tiny muted">shared program cost, split evenly across ${costCenterStats(c).projects.length} projects</span></span><span>${money2(amt)}</span></div>`).join("")}
+      ${!items.length && !ex.length && !st.shared ? `<div class="small muted">Orders assigned to this project and receipts you add show up here.</div>` : ""}
       <form class="row" data-exp="expense" style="margin-top:10px"><input class="i" style="width:110px" name="amt" type="number" step="0.01" placeholder="$" aria-label="Amount" required><input class="i grow" name="note" placeholder="What for" aria-label="What for"><button class="btn sm">Add</button></form>`,
       `<span class="small muted">${money(st.spent)}</span>`));
   }

@@ -1,15 +1,14 @@
 import { unitSelect, unitName } from "./units.js";
-import { S, $, $$, esc, mount, money, money2, project, colorOf, save, remove, toast, route, go, openDialog, closeDialog, parseDay, today, addDays, fmtDay, fmtWhen, sb, callFn, loadAll } from "./app.js";
+import { S, $, $$, esc, mount, money, money2, project, colorOf, save, remove, toast, route, go, openDialog, closeDialog, parseDay, today, addDays, fmtDay, fmtWhen, sb, callFn, loadAll, costCenter, chargeOptions, chargeValue, parseCharge } from "./app.js";
 
 export const STATUS = { ordered: "Ordered", shipped: "Shipped", out_for_delivery: "Out for delivery", delivered: "Delivered", checked_in: "Checked in", return_started: "Return started", returned: "Returned", cancelled: "Cancelled" };
 const STEP = { ordered: 0, shipped: 1, out_for_delivery: 2, delivered: 3, checked_in: 4 };
 const itemsOf = o => S.items.filter(i => i.order_id === o.id);
 const orderTotal = o => o.total ?? itemsOf(o).reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.qty) || 1), 0);
 const people = () => (S.settings?.people || []).map(p => p.name);
-function projOptions(sel, blank = "No project") {
-  const live = S.projects.filter(p => !["archived"].includes(p.status));
-  return `<option value="">${blank}</option>` + S.spaces.map(s => { const ps = live.filter(p => p.space_id === s.id); return ps.length ? `<optgroup label="${esc(s.name)}">${ps.map(p => `<option value="${p.id}" ${sel === p.id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</optgroup>` : ""; }).join("");
-}
+// Projects, plus each program's shared cost centers ("cc:<id>").
+const projOptions = chargeOptions;
+const charged = i => i.project_id || i.cost_center_id;
 function whenText(o) {
   if (o.status === "delivered") return "Delivered " + fmtDay(o.delivered_at?.slice(0, 10)) + " · check it in";
   if (o.status === "checked_in") return "Checked in";
@@ -21,7 +20,7 @@ function whenText(o) {
 export function renderProcure(params) {
   const filter = params.get("f") || "open", who = params.get("who") || "";
   const set = S.settings || {};
-  const needs = S.items.filter(i => !i.project_id && !i.household);
+  const needs = S.items.filter(i => !charged(i) && !i.household);
   const t0 = today(), wk = addDays(t0, 7);
   const open = S.orders.filter(o => ["ordered", "shipped", "out_for_delivery", "delivered", "return_started"].includes(o.status));
   const returns = S.orders.filter(o => o.return_by && ["delivered", "checked_in", "return_started"].includes(o.status) && parseDay(o.return_by) >= t0).sort((a, b) => a.return_by.localeCompare(b.return_by));
@@ -30,11 +29,11 @@ export function renderProcure(params) {
   const monthOrders = S.orders.filter(o => new Date(o.ordered_at || o.created_at) >= monthStart);
   const spent = monthOrders.reduce((s, o) => s + (Number(orderTotal(o)) || 0), 0);
   const monthItems = S.items.filter(i => monthOrders.some(o => o.id === i.order_id));
-  const onProjects = monthItems.filter(i => i.project_id).reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.qty) || 1), 0);
+  const onProjects = monthItems.filter(charged).reduce((s, i) => s + (Number(i.price) || 0) * (Number(i.qty) || 1), 0);
   const F = { open: ["All open", o => open.includes(o)], arriving: ["Arriving", o => ["ordered", "shipped", "out_for_delivery"].includes(o.status)], delivered: ["Delivered, not checked in", o => o.status === "delivered"], returns: ["Returns", o => ["return_started", "returned"].includes(o.status)], all: ["All", () => true] };
   let list = S.orders.filter(F[filter]?.[1] || F.open[1]);
   if (who) list = list.filter(o => o.ordered_by === who);
-  const byProj = {}; monthItems.filter(i => i.project_id).forEach(i => byProj[i.project_id] = (byProj[i.project_id] || 0) + (Number(i.price) || 0) * (Number(i.qty) || 1));
+  const byProj = {}; monthItems.filter(charged).forEach(i => { const k = chargeValue(i); byProj[k] = (byProj[k] || 0) + (Number(i.price) || 0) * (Number(i.qty) || 1); });
   const maxP = Math.max(1, ...Object.values(byProj));
   const syncLine = set.last_error ? `<span style="color:var(--bad)">Last check failed: ${esc(set.last_error)}</span>` : set.last_sync ? `Checked ${fmtWhen(set.last_sync)} · every 15 min` : set.zoho_connected ? "Waiting for the first check" : `<a href="#/sources">Connect Zoho to start pulling orders in</a>`;
 
@@ -70,11 +69,11 @@ export function renderProcure(params) {
         <div class="seg">${Object.entries(F).map(([k, [n]]) => `<button class="${filter === k ? "on" : ""}" data-f="${k}">${n}</button>`).join("")}</div>
         <div class="seg">${["", ...people()].map(n => `<button class="${who === n ? "on" : ""}" data-who="${esc(n)}">${n ? esc(n) : "Everyone"}</button>`).join("")}</div>
       </div>
-      ${list.length ? `<div class="scroll-x"><div style="min-width:640px">${list.map(o => { const its = itemsOf(o); const pj = [...new Set(its.map(i => i.project_id).filter(Boolean))].map(project).filter(Boolean);
+      ${list.length ? `<div class="scroll-x"><div style="min-width:640px">${list.map(o => { const its = itemsOf(o); const pj = [...new Set(its.map(i => i.project_id).filter(Boolean))].map(project).filter(Boolean); const cj = [...new Set(its.map(i => i.cost_center_id).filter(Boolean))].map(costCenter).filter(Boolean);
         const bad = ["return_started", "returned", "cancelled"].includes(o.status); const step = bad ? 4 : STEP[o.status] ?? 0;
         return `<div class="orow" data-order="${o.id}" role="button" tabindex="0">
           <div style="min-width:0"><div style="font-weight:500">${esc(its.map(i => i.name).join(", ") || "Order " + o.order_number)}${its.some(i => i.is_category) ? '<span class="cat">category</span>' : ""}</div><div class="small muted">${esc(o.store)} · #${esc(o.order_number.slice(-7))}${o.ordered_by ? " · " + esc(o.ordered_by) : ""}</div></div>
-          <div class="small hide-m">${pj.length ? pj.map(p => `<span class="row" style="gap:6px"><span class="dot" style="width:8px;height:8px;background:${colorOf(p)}"></span>${esc(p.name)}</span>`).join("") : its.length && its.every(i => i.household) ? '<span class="muted">Household</span>' : '<span style="color:#A14A10">Unassigned</span>'}</div>
+          <div class="small hide-m">${pj.length || cj.length ? pj.map(p => `<span class="row" style="gap:6px"><span class="dot" style="width:8px;height:8px;background:${colorOf(p)}"></span>${esc(p.name)}</span>`).join("") + cj.map(c => `<span class="row" style="gap:6px"><span class="dot" style="width:8px;height:8px;background:var(--ink2)"></span>${esc(c.name)}</span>`).join("") : its.length && its.every(i => i.household) ? '<span class="muted">Household</span>' : '<span style="color:#A14A10">Unassigned</span>'}</div>
           <div class="hide-m"><div class="small" style="font-weight:600;color:${bad ? "var(--bad)" : o.status === "delivered" ? "var(--good)" : "inherit"}">${STATUS[o.status]}</div><div class="small muted">${esc(whenText(o))}</div></div>
           <div class="steps hide-m" aria-label="${STATUS[o.status]}">${[0, 1, 2, 3, 4].map(k => `<i class="${k <= step ? (bad ? "bad" : "on") : ""}"></i>`).join("")}</div>
           <div style="text-align:right">${money2(orderTotal(o))}</div></div>`; }).join("")}</div></div>
@@ -86,7 +85,8 @@ export function renderProcure(params) {
         ${returns.slice(0, 8).map(o => `<div class="mrow"><span>${esc(itemsOf(o).map(i => i.name).join(", ") || o.order_number)}</span><span style="font-weight:600;white-space:nowrap;color:${parseDay(o.return_by) <= wk ? "var(--bad)" : "var(--ink2)"}">${fmtDay(o.return_by)}</span></div>`).join("") || `<div class="small muted">Nothing delivered with a return window open.</div>`}
         <div class="tiny muted" style="margin-top:8px">Estimated as ${set.return_days || 30} days after delivery. Change it in Settings.</div></div>
       <div class="card"><h3 style="font-family:var(--head);font-size:16px;margin-bottom:8px">${t0.toLocaleDateString(undefined, { month: "long" })} by project</h3>
-        ${Object.entries(byProj).sort((a, b) => b[1] - a[1]).map(([pid, amt]) => { const p = project(pid); return p ? `<div style="padding:7px 0"><div class="spread small"><span>${esc(p.name)}</span><span>${money(amt)}</span></div><div class="bar" style="margin-top:6px"><i style="width:${amt / maxP * 100}%;background:${colorOf(p)}"></i></div></div>` : ""; }).join("") || `<div class="small muted">Assign items to projects to see this.</div>`}
+        ${Object.entries(byProj).sort((a, b) => b[1] - a[1]).map(([pid, amt]) => { const cc = pid.startsWith("cc:") ? costCenter(pid.slice(3)) : null; const p = cc ? null : project(pid); const name = cc ? cc.name + " (shared)" : p?.name;
+          return name ? `<div style="padding:7px 0"><div class="spread small"><span>${esc(name)}</span><span>${money(amt)}</span></div><div class="bar" style="margin-top:6px"><i style="width:${amt / maxP * 100}%;background:${cc ? "var(--ink2)" : colorOf(p)}"></i></div></div>` : ""; }).join("") || `<div class="small muted">Assign items to projects to see this.</div>`}
       </div>
     </aside>
   </div>`, "#/buy", main => {
@@ -103,9 +103,12 @@ export function renderProcure(params) {
   });
 }
 
-async function assign(itemId, projectId, manual) {
+async function assign(itemId, target, manual) {
   const i = S.items.find(x => x.id === itemId);
-  Object.assign(i, await save("wb_order_items", { id: i.id, project_id: projectId, household: false }));
+  const ch = parseCharge(target);
+  Object.assign(i, await save("wb_order_items", { id: i.id, ...ch, household: false }));
+  if (ch.cost_center_id) { toast(`Charged to ${costCenter(ch.cost_center_id)?.name || "the cost center"}`); return route(); }
+  const projectId = ch.project_id;
   const p = project(projectId);
   // Link to a matching needed part on that project, if there is one.
   const part = S.parts.find(x => x.project_id === projectId && x.status !== "received" && !x.order_item_id && wordsOf(x.name).some(w => wordsOf(i.name).includes(w)));
@@ -134,7 +137,7 @@ function ruleOffer(i, p) {
   });
 }
 export async function applyRule(r) {
-  for (const it of S.items.filter(x => !x.project_id && !x.household && !x.suggested_project_id)) {
+  for (const it of S.items.filter(x => !x.project_id && !x.cost_center_id && !x.household && !x.suggested_project_id)) {
     const o = S.orders.find(q => q.id === it.order_id);
     if (r.only_who && o?.ordered_by !== r.only_who) continue;
     const n = " " + it.name.toLowerCase().replace(/[^a-z0-9.]+/g, " ") + " ";
@@ -189,7 +192,7 @@ export function orderDialog(o) {
         <div class="row"><input class="i" style="width:80px" name="q_${i.id}" type="number" step="any" value="${i.qty}" aria-label="Qty">
         <span style="width:150px">${unitSelect("u_" + i.id, i.unit || "each", 'aria-label="Unit"')}</span>
         <input class="i" style="width:110px" name="p_${i.id}" type="number" step="0.01" value="${i.price ?? ""}" placeholder="$ each" aria-label="Price per unit">
-        <select class="i grow" name="j_${i.id}" aria-label="Project">${projOptions(i.project_id)}</select>
+        <select class="i grow" name="j_${i.id}" aria-label="Project or cost center">${projOptions(chargeValue(i))}</select>
         <label class="row small" style="font-weight:400;gap:6px"><input type="checkbox" name="h_${i.id}" ${i.household ? "checked" : ""}> Household</label></div>
         <div class="spread"><div class="row" style="gap:8px">${invBit(i)}</div><button type="button" class="btn ghost sm danger" data-rmline="${i.id}">Delete line</button></div></div>`).join("")}
       <button type="button" class="btn sm" id="addItem" style="align-self:flex-start">+ Add item</button></div>
@@ -210,7 +213,7 @@ export function orderDialog(o) {
       for (const i of its) {
         if (!f["n_" + i.id]) continue;
         const name = f["n_" + i.id].value.trim() || i.name;
-        Object.assign(i, await save("wb_order_items", { id: i.id, name, is_category: i.is_category && name === i.name, qty: Number(f["q_" + i.id].value || 1), unit: f["u_" + i.id].value || "each", price: f["p_" + i.id].value === "" ? null : Number(f["p_" + i.id].value), project_id: f["j_" + i.id].value || null, household: f["h_" + i.id].checked }));
+        Object.assign(i, await save("wb_order_items", { id: i.id, name, is_category: i.is_category && name === i.name, qty: Number(f["q_" + i.id].value || 1), unit: f["u_" + i.id].value || "each", price: f["p_" + i.id].value === "" ? null : Number(f["p_" + i.id].value), ...parseCharge(f["j_" + i.id].value), household: f["h_" + i.id].checked }));
       }
     };
     f.onsubmit = async e => { e.preventDefault(); await persist(); closeDialog(); toast("Saved"); route(); };
@@ -242,7 +245,7 @@ export function receiptDialog(prefill = {}) {
     <div class="df"><span></span><div class="row"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary">Save receipt</button></div></div></form>`, d => {
     $("#moreLine", d).onclick = () => $("#lines", d).insertAdjacentHTML("beforeend", lineHtml({ name: "", qty: 1, price: "" }));
     $("#rc", d).onsubmit = async e => { e.preventDefault(); const f = e.target;
-      const lines = $$(".line", d).map(l => ({ name: $("[data-n]", l).value.trim(), qty: Number($("[data-q]", l).value || 1), unit: $("[data-u]", l).value || "each", price: $("[data-p]", l).value === "" ? null : Number($("[data-p]", l).value), project_id: $("[data-j]", l).value || null })).filter(x => x.name);
+      const lines = $$(".line", d).map(l => ({ name: $("[data-n]", l).value.trim(), qty: Number($("[data-q]", l).value || 1), unit: $("[data-u]", l).value || "each", price: $("[data-p]", l).value === "" ? null : Number($("[data-p]", l).value), ...parseCharge($("[data-j]", l).value) })).filter(x => x.name);
       if (!lines.length) { toast("Add at least one item"); return; }
       const total = f.total.value ? Number(f.total.value) : lines.reduce((s, x) => s + (x.price || 0) * x.qty, 0);
       const at = new Date(f.date.value + "T12:00:00").toISOString();
@@ -254,4 +257,4 @@ export function receiptDialog(prefill = {}) {
       closeDialog(); toast("Receipt saved"); await loadAll(); route(); };
   });
 }
-const lineHtml = x => `<div class="line row card tight"><input class="i grow" data-n placeholder="Item" value="${esc(x.name)}" aria-label="Item" style="min-width:160px"><input class="i" style="width:70px" data-q type="number" step="any" value="${x.qty}" aria-label="Qty"><span style="width:140px">${unitSelect("ru", x.unit || "each", 'data-u aria-label="Unit"')}</span><input class="i" style="width:100px" data-p type="number" step="0.01" placeholder="$ each" value="${x.price ?? ""}" aria-label="Price per unit"><select class="i" style="flex:1;min-width:150px" data-j aria-label="Project">${projOptions(x.project_id || "")}</select></div>`;
+const lineHtml = x => `<div class="line row card tight"><input class="i grow" data-n placeholder="Item" value="${esc(x.name)}" aria-label="Item" style="min-width:160px"><input class="i" style="width:70px" data-q type="number" step="any" value="${x.qty}" aria-label="Qty"><span style="width:140px">${unitSelect("ru", x.unit || "each", 'data-u aria-label="Unit"')}</span><input class="i" style="width:100px" data-p type="number" step="0.01" placeholder="$ each" value="${x.price ?? ""}" aria-label="Price per unit"><select class="i" style="flex:1;min-width:150px" data-j aria-label="Project or cost center">${projOptions(chargeValue(x))}</select></div>`;
